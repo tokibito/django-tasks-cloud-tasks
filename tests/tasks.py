@@ -16,6 +16,24 @@ def simple_task(x):
 
 
 @task
+def echo(value, flag=None):
+    """Task that returns its arguments."""
+    return {"value": value, "flag": flag}
+
+
+@task
+def return_bytes():
+    """Task that returns UTF-8 bytes."""
+    return b"abc"
+
+
+@task
+def return_object():
+    """Task that returns a value normalize_json rejects."""
+    return object()
+
+
+@task
 def message_task(message, count=1):
     """Task that repeats a message."""
     return message * count

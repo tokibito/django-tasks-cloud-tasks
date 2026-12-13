@@ -164,6 +164,71 @@ class TestCloudTasksBackendEnqueue:
         assert result.kwargs == {"count": 3}
         mock_client.create_task.assert_called_once()
 
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+    )
+    @patch("google.cloud.tasks_v2.CloudTasksClient")
+    def test_enqueue_decodes_utf8_bytes(self, mock_client_class):
+        import json
+
+        from tests.tasks import echo
+
+        mock_client = MagicMock()
+        mock_client_class.return_value = mock_client
+
+        result = echo.enqueue({"raw": b"abc"}, flag=b"z")
+
+        body = mock_client.create_task.call_args.kwargs["task"]["http_request"]["body"]
+        payload = json.loads(body)
+        assert payload["args"] == [{"raw": "abc"}]
+        assert payload["kwargs"] == {"flag": "z"}
+        assert result.args == [{"raw": "abc"}]
+        assert result.kwargs == {"flag": "z"}
+
+        # The decoded payload runs the task the way Cloud Tasks would.
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+
+        task_result, success = execute_task_from_payload(payload, "worker-bytes")
+        assert success is True
+        assert task_result.return_value == {"value": {"raw": "abc"}, "flag": "z"}
+
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+    )
+    @patch("google.cloud.tasks_v2.CloudTasksClient")
+    def test_enqueue_rejects_values_normalize_json_rejects(self, mock_client_class):
+        from tests.tasks import echo
+
+        mock_client = MagicMock()
+        mock_client_class.return_value = mock_client
+
+        with pytest.raises(TypeError):
+            echo.enqueue(object())
+        with pytest.raises(ValueError):
+            echo.enqueue(b"\xff")
+
+        mock_client.create_task.assert_not_called()
+
 
 @pytest.mark.django_db
 class TestCloudTasksBackendClient:
