@@ -177,17 +177,25 @@ gcloud tasks queues create default --location=asia-northeast1
 ### Important: JSON-Serializable Parameters
 
 Task arguments, keyword arguments, and return values **must be JSON-serializable**.
+They go through Django's `django.utils.json.normalize_json()` first, as
+Django's own backends do, so a tuple becomes a list and UTF-8 `bytes`
+become a `str`.
 
 Supported types:
 - `str`, `int`, `float`, `bool`, `None`
 - `dict` (with JSON-serializable keys and values)
-- `list`, `tuple` (with JSON-serializable elements)
+- `list`, `tuple` (with JSON-serializable elements, stored as a list)
+- `bytes` of valid UTF-8, decoded to `str` the way Django's
+  `normalize_json()` does
 
-**Not supported** (will raise `TypeError`):
+**Not supported** (will raise `TypeError` from `enqueue()`, or fail the
+task, with a `500` from the execute endpoint, if that is what the task
+returns):
 - `datetime`, `date`, `time` - convert to ISO string: `dt.isoformat()`
 - `UUID` - convert to string: `str(uuid)`
 - `Decimal` - convert to float or string
 - Custom objects - serialize manually
+- `bytes` that are not valid UTF-8 raise `ValueError` instead
 
 ```python
 from django.tasks import task

@@ -10,6 +10,7 @@ from django.tasks.base import TaskResult, TaskResultStatus
 from django.tasks.signals import task_enqueued
 from django.utils import timezone
 from django.utils.crypto import get_random_string
+from django.utils.json import normalize_json
 
 logger = logging.getLogger("django_tasks_cloud_tasks")
 
@@ -127,12 +128,20 @@ class CloudTasksBackend(BaseTaskBackend):
         task_id = get_random_string(32)
         now = timezone.now()
 
+        # TaskResult normalizes arguments with normalize_json(), which
+        # decodes UTF-8 bytes. Do that before json.dumps(), or a bytes
+        # argument raises TypeError here and the payload disagrees with
+        # the result. A value that cannot be normalized raises before any
+        # request is sent.
+        args = normalize_json(list(args))
+        kwargs = normalize_json(dict(kwargs))
+
         # Serialize task info (including all parameters)
         payload = {
             "task_id": task_id,
             "task_path": task.module_path,
-            "args": list(args),
-            "kwargs": dict(kwargs),
+            "args": args,
+            "kwargs": kwargs,
             "queue_name": task.queue_name,
             "backend": self.alias,
             "priority": task.priority,
@@ -182,8 +191,8 @@ class CloudTasksBackend(BaseTaskBackend):
             started_at=None,
             finished_at=None,
             last_attempted_at=None,
-            args=list(args),
-            kwargs=dict(kwargs),
+            args=args,
+            kwargs=kwargs,
             backend=self.alias,
             errors=[],
             worker_ids=[],

@@ -12,6 +12,7 @@ from django.tasks.base import (
 )
 from django.tasks.signals import task_finished, task_started
 from django.utils import timezone
+from django.utils.json import normalize_json
 from django.utils.module_loading import import_string
 
 # Logger with naming convention similar to django-database-task
@@ -201,6 +202,11 @@ def execute_task_from_payload(payload, worker_id, headers=None):
             )
         else:
             result = task_func.call(*args, **kwargs)
+
+        # Same normalization as Django's ImmediateBackend. A bytes return
+        # becomes a str. A value that cannot be normalized raises here and
+        # is reported as a failed task, the way the other backends do.
+        result = normalize_json(result)
 
         # Success
         object.__setattr__(task_result, "finished_at", timezone.now())

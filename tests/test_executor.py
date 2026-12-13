@@ -122,6 +122,82 @@ class TestExecuteTaskFromPayload:
         assert "test-task-id-789" in task_result.return_value
         assert "Hello" in task_result.return_value
 
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+    )
+    def test_return_value_bytes_are_decoded(self):
+        from django.tasks.base import TaskResultStatus
+
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+        from tests.tasks import return_bytes
+
+        payload = {
+            "task_id": "return-bytes",
+            "task_path": f"{return_bytes.module_path}",
+            "args": [],
+            "kwargs": {},
+            "queue_name": "default",
+            "backend": "default",
+            "priority": 0,
+            "takes_context": False,
+            "enqueued_at": "2024-01-01T00:00:00+00:00",
+        }
+
+        task_result, success = execute_task_from_payload(payload, "worker-bytes")
+
+        assert success is True
+        assert task_result.status == TaskResultStatus.SUCCESSFUL
+        assert task_result.return_value == "abc"
+
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+    )
+    def test_return_value_that_cannot_be_normalized_fails_the_task(self):
+        from django.tasks.base import TaskResultStatus
+
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+        from tests.tasks import return_object
+
+        payload = {
+            "task_id": "return-object",
+            "task_path": f"{return_object.module_path}",
+            "args": [],
+            "kwargs": {},
+            "queue_name": "default",
+            "backend": "default",
+            "priority": 0,
+            "takes_context": False,
+            "enqueued_at": "2024-01-01T00:00:00+00:00",
+        }
+
+        task_result, success = execute_task_from_payload(payload, "worker-object")
+
+        assert success is False
+        assert task_result.status == TaskResultStatus.FAILED
+        assert [error.exception_class_path for error in task_result.errors] == [
+            "builtins.TypeError"
+        ]
+
 
 @pytest.mark.django_db
 class TestTaskThatCannotBeStarted:

@@ -120,6 +120,20 @@
 - The source distribution carries the whole test suite. It had the test
   modules but not `tests/settings.py` and `tests/tasks.py`, so the tests in
   it could not run.
+- **`enqueue()` raised `TypeError` for UTF-8 `bytes` that Django's backends
+  accept.** The payload was built with `json.dumps()` on the raw arguments,
+  so `my_task.enqueue(b"abc")` failed before Cloud Tasks was called, while
+  `TaskResult` would have decoded those bytes with `normalize_json()`.
+  Arguments and keyword arguments now go through
+  `django.utils.json.normalize_json()` first, as Django's backends do.
+  Arguments that already serialized give the same payload as before.
+  `bytes` that are not UTF-8 raise `ValueError`, and any other unsupported
+  value raises `TypeError`, both before a request is sent. A task's return value is
+  normalized the same way, so a tuple it returns is stored as a list and
+  UTF-8 `bytes` as a `str`. When it cannot be normalized the task is marked
+  failed, as Django's `ImmediateBackend` does, and the execute endpoint
+  answers `500`.
+  ([#53](https://github.com/tokibito/django-tasks-cloud-tasks/issues/53))
 
 ### Documentation
 
