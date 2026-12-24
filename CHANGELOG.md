@@ -9,6 +9,18 @@
 
 ### Changed
 
+- **`verify_cloud_tasks_oidc()` no longer runs a view without checking
+  anything.** The decorator verified a token only when given an audience or
+  with the `CLOUD_TASKS_OIDC_AUDIENCE` setting; without either it called the
+  view for every request. It now takes the audience from the `default` task
+  backend the way `ExecuteTaskView` does (whenever the backend has
+  `OIDC_SERVICE_ACCOUNT_EMAIL`, against its `OIDC_AUDIENCE`), and refuses
+  the request with `500` and `{"error": "OIDC audience not configured"}`
+  when there is still none, as django-database-task does. An explicit
+  `audience` argument is unchanged and still wins; `backend_alias` names a
+  backend other than `default`. The README documents the decorator.
+  ([#50](https://github.com/tokibito/django-tasks-cloud-tasks/issues/50))
+
 - **Security: the execute endpoint verifies the OIDC token whenever the
   backend has a service account.** Before, `POST /cloudtasks/execute/`
   checked a token only when the `CLOUD_TASKS_OIDC_AUDIENCE` Django setting

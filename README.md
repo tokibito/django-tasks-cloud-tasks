@@ -402,6 +402,28 @@ on with that audience whatever the backend says. It is kept for projects
 that used it before the backend's options were read; new projects do not
 need it.
 
+### Protecting your own views
+
+`verify_cloud_tasks_oidc` decorates a view of your own with the same checks
+as the execute endpoint:
+
+```python
+from django_tasks_cloud_tasks import verify_cloud_tasks_oidc
+
+@verify_cloud_tasks_oidc()
+def my_view(request):
+    ...
+```
+
+Without an explicit `audience`, it verifies the token whenever the
+`default` task backend has `OIDC_SERVICE_ACCOUNT_EMAIL`, against the
+backend's `OIDC_AUDIENCE`, with the `CLOUD_TASKS_OIDC_AUDIENCE` setting
+taking precedence. When no audience is configured at all, the request is
+refused with `500` and `{"error": "OIDC audience not configured"}` instead
+of running the view. Pass `audience="..."` to verify against a fixed
+audience, or `backend_alias="..."` to read the options of a backend other
+than `default`.
+
 ### Setup
 
 1. Create a service account for OIDC:
