@@ -112,6 +112,10 @@ def execute_task_from_payload(payload, worker_id, headers=None):
     not sent for it, since there is no task to send them with; the ERROR
     record "Task could not be started" reports it instead.
 
+    Whether the task is called with a TaskContext is read from the imported
+    task, not from the payload: a deploy can change the signature while
+    payloads from the previous revision are still queued.
+
     Args:
         payload: Payload received from Cloud Tasks (dict)
         worker_id: Worker identifier
@@ -131,7 +135,6 @@ def execute_task_from_payload(payload, worker_id, headers=None):
     _ = payload["queue_name"]  # noqa: F841
     backend_alias = payload["backend"]
     _ = payload.get("priority", 0)  # noqa: F841
-    takes_context = payload.get("takes_context", False)
     enqueued_at_str = payload.get("enqueued_at")
 
     # Parse enqueued_at
@@ -173,6 +176,11 @@ def execute_task_from_payload(payload, worker_id, headers=None):
             worker_ids=[worker_id],
         )
         return task_result, False
+
+    # The imported task decides whether it takes a context: a deploy can change
+    # the signature while payloads from the previous version are still queued.
+    # The payload's takes_context field is kept for older revisions to read.
+    takes_context = task_func.takes_context
 
     # Build TaskResult
     task_result = TaskResult(

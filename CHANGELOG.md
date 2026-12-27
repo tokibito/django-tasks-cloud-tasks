@@ -120,6 +120,16 @@
 - The source distribution carries the whole test suite. It had the test
   modules but not `tests/settings.py` and `tests/tasks.py`, so the tests in
   it could not run.
+- **A task enqueued before a deploy ran with the old `takes_context`.**
+  The executor decided whether to pass a `TaskContext` from the payload's
+  `takes_context` field, written when the task was enqueued, rather than
+  from the task it had just imported. When a deploy changed a task to
+  `@task(takes_context=True)`, a task enqueued by the previous revision was
+  called without the context and failed with `TypeError` on every retry;
+  the reverse change passed a context the function did not accept. The
+  imported task now decides, and the payload field is kept so older
+  revisions can still read it.
+  ([#55](https://github.com/tokibito/django-tasks-cloud-tasks/issues/55))
 
 ### Documentation
 
