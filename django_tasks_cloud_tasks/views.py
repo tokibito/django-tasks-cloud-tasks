@@ -113,10 +113,10 @@ class ExecuteTaskView(View):
             task_result, success = execute_task_from_payload(
                 payload, worker_id, request.headers
             )
-        except Exception as e:
+        except Exception:
             logger.exception("Task execution failed")
             return JsonResponse(
-                {"error": "Task execution failed", "detail": str(e)},
+                {"error": "Task execution failed", "detail": "Internal server error"},
                 status=500,
             )
 

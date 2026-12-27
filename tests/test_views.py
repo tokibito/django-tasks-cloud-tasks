@@ -276,6 +276,33 @@ class TestExecuteTaskViewAuthentication:
     @override_settings(
         TASKS=cloud_tasks_options(OIDC_SERVICE_ACCOUNT_EMAIL=SERVICE_ACCOUNT)
     )
+    def test_failed_verification_returns_a_fixed_reason(self, caplog):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        message = (
+            "Wrong recipient, payload audience != required audience. "
+            "Expected audience: https://test.example.com"
+        )
+        with patch(
+            "google.oauth2.id_token.verify_oauth2_token",
+            side_effect=ValueError(message),
+        ):
+            with caplog.at_level(logging.WARNING, logger="django_tasks_cloud_tasks"):
+                response = ExecuteTaskView.as_view()(execute_request("token"))
+
+        assert response.status_code == 401
+        assert json.loads(response.content) == {
+            "error": "Unauthorized",
+            "detail": "Token verification failed",
+        }
+        assert [r.getMessage() for r in caplog.records] == [
+            f"OIDC token verification failed: {message}",
+            "Authentication failed: Token verification failed",
+        ]
+
+    @override_settings(
+        TASKS=cloud_tasks_options(OIDC_SERVICE_ACCOUNT_EMAIL=SERVICE_ACCOUNT)
+    )
     def test_backend_with_oidc_verifies_against_handler_host(self):
         from django_tasks_cloud_tasks.views import ExecuteTaskView
 
@@ -507,3 +534,22 @@ class TestExecuteTaskViewPayloadValidation:
             "task_id": "view-payload-task",
             "errors": [{"exception": "builtins.ImportError"}],
         }
+
+    def test_executor_error_returns_a_fixed_message(self, caplog):
+        with patch(
+            "django_tasks_cloud_tasks.views.execute_task_from_payload",
+            side_effect=RuntimeError("cannot open /srv/private/credentials.json"),
+        ):
+            with caplog.at_level(logging.ERROR, logger="django_tasks_cloud_tasks"):
+                response = post_payload(valid_payload())
+
+        assert response.status_code == 500
+        assert json.loads(response.content) == {
+            "error": "Task execution failed",
+            "detail": "Internal server error",
+        }
+        [record] = [
+            r for r in caplog.records if r.getMessage() == "Task execution failed"
+        ]
+        assert isinstance(record.exc_info[1], RuntimeError)
+        assert str(record.exc_info[1]) == "cannot open /srv/private/credentials.json"

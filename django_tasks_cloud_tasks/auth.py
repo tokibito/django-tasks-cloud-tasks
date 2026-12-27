@@ -32,7 +32,9 @@ def create_oidc_auth_handler(audience):
         Verify OIDC token in request.
 
         Returns:
-            (bool, Optional[str]): (verification success flag, error message)
+            (bool, Optional[str]): (verification success flag, error message).
+            The error message is a fixed reason for the refusal, safe to
+            return to the caller; the verifier's own message is logged.
         """
         auth_header = request.headers.get("Authorization", "")
 
@@ -49,14 +51,18 @@ def create_oidc_auth_handler(audience):
             )
 
             # Verify issuer
-            if claims.get("iss") not in GOOGLE_ISSUERS:
-                return False, f"Invalid issuer: {claims.get('iss')}"
+            issuer = claims.get("iss")
+            if issuer not in GOOGLE_ISSUERS:
+                logger.error(
+                    "OIDC token verification failed: unexpected issuer %s", issuer
+                )
+                return False, "Invalid token issuer"
 
             return True, None
 
         except Exception as e:
-            logger.error(f"OIDC token verification failed: {e}")
-            return False, str(e)
+            logger.error("OIDC token verification failed: %s", e)
+            return False, "Token verification failed"
 
     return auth_handler
 
