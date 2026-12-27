@@ -192,3 +192,97 @@ class TestTaskThatCannotBeStarted:
         assert "queue=default" in message
         assert "cloud_task=4385939532263547437" in message
         assert "retry_count=2" in message
+
+
+@pytest.mark.django_db
+class TestTaskAttempt:
+    @pytest.fixture(autouse=True)
+    def tasks_settings(self, settings):
+        settings.TASKS = {
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+
+    def payload(self):
+        from tests.tasks import task_reporting_attempt
+
+        return {
+            "task_id": "attempt-task",
+            "task_path": task_reporting_attempt.module_path,
+            "args": [],
+            "kwargs": {},
+            "queue_name": "default",
+            "backend": "default",
+            "priority": 0,
+            "takes_context": True,
+            "enqueued_at": "2024-01-01T00:00:00+00:00",
+        }
+
+    def test_first_attempt_without_cloud_tasks_headers(self):
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+
+        task_result, success = execute_task_from_payload(self.payload(), "worker-1")
+
+        assert success is True
+        assert task_result.attempts == 1
+        assert task_result.return_value == {"attempt": 1, "worker_ids": ["worker-1"]}
+
+    @pytest.mark.parametrize(
+        "retry_count, attempt",
+        [("0", 1), ("1", 2), ("4", 5)],
+    )
+    def test_attempt_is_retry_count_plus_one(self, retry_count, attempt):
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+
+        task_result, success = execute_task_from_payload(
+            self.payload(),
+            "worker-1",
+            {"X-CloudTasks-TaskRetryCount": retry_count},
+        )
+
+        assert success is True
+        assert task_result.attempts == attempt
+        assert task_result.return_value == {
+            "attempt": attempt,
+            "worker_ids": ["unknown"] * (attempt - 1) + ["worker-1"],
+        }
+
+    @pytest.mark.parametrize("value", ["", "-1", "two", "2.5"])
+    def test_malformed_retry_count_is_the_first_attempt(self, value):
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+
+        task_result, success = execute_task_from_payload(
+            self.payload(),
+            "worker-1",
+            {"X-CloudTasks-TaskRetryCount": value},
+        )
+
+        assert success is True
+        assert task_result.attempts == 1
+        assert task_result.return_value == {"attempt": 1, "worker_ids": ["worker-1"]}
+
+    def test_task_that_cannot_be_started_keeps_the_attempt_count(self):
+        from django.tasks.base import TaskResultStatus
+
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+
+        payload = self.payload()
+        payload["task_path"] = "tests.tasks.no_such_task"
+
+        task_result, success = execute_task_from_payload(
+            payload,
+            "worker-1",
+            {"X-CloudTasks-TaskRetryCount": "2"},
+        )
+
+        assert success is False
+        assert task_result.status == TaskResultStatus.FAILED
+        assert task_result.attempts == 3
+        assert task_result.worker_ids == ["unknown", "unknown", "worker-1"]

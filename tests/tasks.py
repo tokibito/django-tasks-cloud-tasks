@@ -37,3 +37,12 @@ def failing_view_task():
 def task_with_context(context, message):
     """Task that receives context."""
     return f"Task {context.task_result.id}: {message}"
+
+
+@task(takes_context=True)
+def task_reporting_attempt(context):
+    """Task that returns the attempt and worker ids it was given."""
+    return {
+        "attempt": context.attempt,
+        "worker_ids": list(context.task_result.worker_ids),
+    }

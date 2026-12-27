@@ -120,6 +120,16 @@
 - The source distribution carries the whole test suite. It had the test
   modules but not `tests/settings.py` and `tests/tasks.py`, so the tests in
   it could not run.
+- **`context.attempt` was always `1`.** The executor built every result
+  with one fresh worker id, and `TaskContext.attempt` is the number of
+  worker ids, so a task Cloud Tasks retried still saw attempt `1` and the
+  README's *Task with context* example printed `1` every time. The executor
+  now reads `X-CloudTasks-TaskRetryCount` and records one worker id for
+  each earlier attempt, `"unknown"` since Cloud Tasks does not send their
+  ids, followed by the current worker id: `context.attempt` is the retry
+  count plus one. A request without the header, such as one sent by hand,
+  is still the first attempt.
+  ([#14](https://github.com/tokibito/django-tasks-cloud-tasks/issues/14))
 
 ### Documentation
 

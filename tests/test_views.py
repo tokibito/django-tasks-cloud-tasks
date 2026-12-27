@@ -507,3 +507,47 @@ class TestExecuteTaskViewPayloadValidation:
             "task_id": "view-payload-task",
             "errors": [{"exception": "builtins.ImportError"}],
         }
+
+
+@pytest.mark.django_db
+class TestExecuteTaskViewAttempt:
+    @pytest.fixture(autouse=True)
+    def tasks_settings(self, settings):
+        settings.TASKS = cloud_tasks_options()
+
+    def test_attempt_is_retry_count_plus_one(self):
+        from django.tasks.signals import task_started
+
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+        from tests.tasks import task_reporting_attempt
+
+        payload = valid_payload()
+        payload["task_path"] = task_reporting_attempt.module_path
+        payload["args"] = []
+        payload["takes_context"] = True
+        request = RequestFactory().post(
+            "/cloudtasks/execute/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            HTTP_X_CLOUDTASKS_TASKRETRYCOUNT="2",
+        )
+        results = []
+
+        def receiver(sender, task_result, **kwargs):
+            results.append(task_result)
+
+        task_started.connect(receiver, dispatch_uid="view-attempt-test")
+        try:
+            with patch(
+                "django_tasks_cloud_tasks.detection.detect_default_service_account",
+                return_value=None,
+            ):
+                response = ExecuteTaskView.as_view()(request)
+        finally:
+            task_started.disconnect(dispatch_uid="view-attempt-test")
+
+        assert response.status_code == 200
+        [task_result] = results
+        assert task_result.attempts == 3
+        assert task_result.worker_ids[:2] == ["unknown", "unknown"]
+        assert len(task_result.worker_ids) == 3
