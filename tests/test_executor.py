@@ -192,3 +192,107 @@ class TestTaskThatCannotBeStarted:
         assert "queue=default" in message
         assert "cloud_task=4385939532263547437" in message
         assert "retry_count=2" in message
+
+
+@pytest.mark.django_db
+class TestTakesContextFromTask:
+    """Whether the task gets a context comes from the task being run.
+
+    A payload enqueued before a deploy can say something different about
+    ``takes_context`` than the task it names has in the revision that runs it.
+    """
+
+    def payload(self, task, args, takes_context):
+        return {
+            "task_id": "changed-signature",
+            "task_path": task.module_path,
+            "args": args,
+            "kwargs": {},
+            "queue_name": "default",
+            "backend": "default",
+            "priority": 0,
+            "takes_context": takes_context,
+            "enqueued_at": "2024-01-01T00:00:00+00:00",
+        }
+
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+    )
+    def test_payload_without_context_calls_a_task_that_takes_context(self):
+        from django.tasks.base import TaskResultStatus
+
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+        from tests.tasks import task_with_context
+
+        task_result, success = execute_task_from_payload(
+            self.payload(task_with_context, ["Hello"], False), "worker-1"
+        )
+
+        assert success is True
+        assert task_result.status == TaskResultStatus.SUCCESSFUL
+        assert task_result.return_value == "Task changed-signature: Hello"
+
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+    )
+    def test_payload_with_context_calls_a_task_that_does_not_take_it(self):
+        from django.tasks.base import TaskResultStatus
+
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+        from tests.tasks import add_numbers
+
+        task_result, success = execute_task_from_payload(
+            self.payload(add_numbers, [5, 3], True), "worker-1"
+        )
+
+        assert success is True
+        assert task_result.status == TaskResultStatus.SUCCESSFUL
+        assert task_result.return_value == 8
+
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                "QUEUES": ["default"],
+                "OPTIONS": {
+                    "CLOUD_TASKS_PROJECT": "test-project",
+                    "CLOUD_TASKS_LOCATION": "us-central1",
+                    "TASK_HANDLER_HOST": "https://test.example.com",
+                },
+            },
+        }
+    )
+    def test_payload_that_omits_the_field_calls_a_task_that_takes_context(self):
+        from django.tasks.base import TaskResultStatus
+
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+        from tests.tasks import task_with_context
+
+        payload = self.payload(task_with_context, ["Hello"], False)
+        del payload["takes_context"]
+
+        task_result, success = execute_task_from_payload(payload, "worker-1")
+
+        assert success is True
+        assert task_result.status == TaskResultStatus.SUCCESSFUL
+        assert task_result.return_value == "Task changed-signature: Hello"
