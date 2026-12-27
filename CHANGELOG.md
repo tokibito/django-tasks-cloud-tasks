@@ -120,6 +120,14 @@
 - The source distribution carries the whole test suite. It had the test
   modules but not `tests/settings.py` and `tests/tasks.py`, so the tests in
   it could not run.
+- **Building from source needed setuptools 77 or newer.** `pyproject.toml`
+  declared `setuptools>=61.0`, but `license = "MIT"` and `license-files`
+  are PEP 639 metadata that setuptools only reads from 77.0.0, so a build
+  with an older setuptools, as pinned by a constraints file or an offline
+  mirror, failed on the license table. The build requirement is now
+  `setuptools>=77`; `wheel` is gone from the list, since setuptools 70.1
+  provides `bdist_wheel`.
+  ([#56](https://github.com/tokibito/django-tasks-cloud-tasks/issues/56))
 
 ### Documentation
 
