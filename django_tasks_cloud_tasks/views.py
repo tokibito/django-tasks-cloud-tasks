@@ -18,6 +18,24 @@ from .executor import (
 logger = logging.getLogger("django_tasks_cloud_tasks")
 
 
+def _payload_log_fields(request):
+    """
+    Read the task id, task path and field names from the request body.
+
+    Only for log records written before or without a validated payload: a
+    body that cannot be read or is not a JSON object gives
+    ``(None, None, None)``. Other values are never returned, since they may
+    hold the task's arguments.
+    """
+    try:
+        payload = json.loads(request.body)
+    except Exception:
+        return None, None, None
+    if not isinstance(payload, dict):
+        return None, None, None
+    return payload.get("task_id"), payload.get("task_path"), sorted(payload)
+
+
 @method_decorator(csrf_exempt, name="dispatch")
 class ExecuteTaskView(View):
     """
@@ -64,7 +82,20 @@ class ExecuteTaskView(View):
         if auth_handler:
             is_valid, error_message = auth_handler(request)
             if not is_valid:
-                logger.warning(f"Authentication failed: {error_message}")
+                # The body is unverified here, so only the task id, path and
+                # field names are read from it; the arguments stay out of
+                # the log. The Cloud Tasks headers say whether Cloud Tasks
+                # sent the request and which attempt it was.
+                task_id, task_path, keys = _payload_log_fields(request)
+                logger.warning(
+                    "Authentication failed: detail=%s id=%s path=%s keys=%s "
+                    "queue=%s cloud_task=%s retry_count=%s",
+                    error_message,
+                    task_id,
+                    task_path,
+                    keys,
+                    *cloud_tasks_log_fields(request.headers),
+                )
                 return JsonResponse(
                     {"error": "Unauthorized", "detail": error_message},
                     status=401,
@@ -74,6 +105,14 @@ class ExecuteTaskView(View):
         try:
             payload = json.loads(request.body)
         except json.JSONDecodeError as e:
+            # Cloud Tasks does not keep the response body, so the cause is
+            # logged; the headers say whether Cloud Tasks sent the request
+            # and which attempt it was.
+            logger.error(
+                "Invalid JSON: detail=%s queue=%s cloud_task=%s retry_count=%s",
+                e,
+                *cloud_tasks_log_fields(request.headers),
+            )
             return JsonResponse(
                 {"error": "Invalid JSON", "detail": str(e)},
                 status=400,
@@ -114,7 +153,17 @@ class ExecuteTaskView(View):
                 payload, worker_id, request.headers
             )
         except Exception as e:
-            logger.exception("Task execution failed")
+            # The payload is validated by now, so its task id, path and
+            # field names can be logged beside the traceback and headers;
+            # the argument values stay out of the log.
+            logger.exception(
+                "Task execution failed: id=%s path=%s keys=%s queue=%s "
+                "cloud_task=%s retry_count=%s",
+                payload["task_id"],
+                payload["task_path"],
+                sorted(payload),
+                *cloud_tasks_log_fields(request.headers),
+            )
             return JsonResponse(
                 {"error": "Task execution failed", "detail": str(e)},
                 status=500,

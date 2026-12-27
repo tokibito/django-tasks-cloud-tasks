@@ -477,6 +477,20 @@ headers. Without those headers the request did not come from Cloud Tasks;
 Invalid payload: detail=args must be a list id=3kZ... path=myapp.tasks.send_email keys=['args', 'backend', ...] queue=default cloud_task=4385939532263547437 retry_count=2
 ```
 
+A body that is not JSON is logged at `ERROR` as `Invalid JSON` with the cause
+and the Cloud Tasks headers; no task fields can be read from it. A request
+that fails OIDC verification is logged at `WARNING` as `Authentication
+failed`, and an exception raised by the executor outside the task at `ERROR`
+as `Task execution failed` with the traceback. Both carry the task id, path
+and field names read from the body (not the arguments) and the Cloud Tasks
+headers, as the `Invalid payload` record does:
+
+```
+Invalid JSON: detail=Expecting value: line 1 column 1 (char 0) queue=default cloud_task=4385939532263547437 retry_count=0
+Authentication failed: detail=Missing or invalid Authorization header id=3kZ... path=myapp.tasks.send_email keys=['args', 'backend', ...] queue=default cloud_task=4385939532263547437 retry_count=2
+Task execution failed: id=3kZ... path=myapp.tasks.send_email keys=['args', 'backend', ...] queue=default cloud_task=4385939532263547437 retry_count=2
+```
+
 The traceback of a failed task is in a record of Django's own
 `django.tasks` logger: `Task id=... path=... state=FAILED`, at `ERROR`, with
 the exception attached. Django's default logging configuration prints the

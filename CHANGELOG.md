@@ -120,6 +120,18 @@
 - The source distribution carries the whole test suite. It had the test
   modules but not `tests/settings.py` and `tests/tasks.py`, so the tests in
   it could not run.
+- **Three error paths of the execute endpoint left no diagnosable log
+  record.** A body that was not JSON was answered `400 Invalid JSON` without
+  any record, the authentication failure was logged with an f-string and
+  neither the task nor the Cloud Tasks headers, and an exception raised by
+  the executor outside the task was logged without the task id, path or
+  headers; Cloud Tasks does not keep the response body, so nothing else
+  named the cause. They now log `Invalid JSON` at `ERROR`, `Authentication
+  failed` at `WARNING` and `Task execution failed` at `ERROR` (with the
+  traceback), with the cause, the task id and path read from the body where
+  it can be read, its field names, and the `X-CloudTasks-*` headers, leaving
+  the task's arguments out.
+  ([#51](https://github.com/tokibito/django-tasks-cloud-tasks/issues/51))
 
 ### Documentation
 
