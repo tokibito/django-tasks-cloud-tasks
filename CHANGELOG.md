@@ -120,6 +120,16 @@
 - The source distribution carries the whole test suite. It had the test
   modules but not `tests/settings.py` and `tests/tasks.py`, so the tests in
   it could not run.
+- **The `401` and `500` responses of the execute endpoint carried internal
+  exception messages.** A token that failed OIDC verification was answered
+  `401` with the verifier's own message in `detail` (a wrong audience named
+  the audience the endpoint expects), and an exception raised by the
+  executor outside the task was answered `500` with `str(e)` in `detail`.
+  The `401` now carries a short fixed reason (`Missing or invalid
+  Authorization header`, `Token verification failed` or `Invalid token
+  issuer`) and the `500` a fixed `Internal server error`; the verifier's
+  message, the unexpected issuer and the traceback are logged instead.
+  ([#52](https://github.com/tokibito/django-tasks-cloud-tasks/issues/52))
 
 ### Documentation
 

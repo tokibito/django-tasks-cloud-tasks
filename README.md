@@ -361,6 +361,14 @@ outside 2xx, so a payload enqueued by another version of the application
 during a deploy can still be picked up by a revision that understands it.
 The log names the cause; see [Logging](#logging).
 
+A token that fails OIDC verification is answered `401` with a fixed
+`detail`: `Missing or invalid Authorization header`, `Token verification
+failed` or `Invalid token issuer`. An exception raised by the executor
+outside the task is answered `500` with
+`{"error": "Task execution failed", "detail": "Internal server error"}`.
+The verifier's message, the issuer it reported and the traceback are in the
+log; see [Logging](#logging).
+
 ## OIDC Authentication
 
 Cloud Tasks can sign each request with an OIDC token for a service account,
