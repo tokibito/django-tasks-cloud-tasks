@@ -252,6 +252,30 @@ def urgent_notification():
 # gcloud tasks queues create high-priority --location=asia-northeast1
 ```
 
+### Task names and deduplication
+
+Each task is created with the Cloud Tasks name
+`projects/PROJECT/locations/LOCATION/queues/QUEUE/tasks/TASK_ID`, where
+`TASK_ID` is the `task_id` in the payload and the `id` of the `TaskResult`
+that `enqueue()` returns. The Cloud Tasks console, the
+`X-CloudTasks-TaskName` request header and the application's logs therefore
+show the same task:
+
+```bash
+gcloud tasks describe --queue=default --location=asia-northeast1 TASK_ID
+```
+
+Cloud Tasks deduplicates tasks by name: creating a task whose id matches an
+existing task, or one that ran or was deleted recently, fails with
+`ALREADY_EXISTS`, and Cloud Tasks can take up to 24 hours to release the id
+of a deleted task (9 days for a queue defined in `queue.yaml`). A random
+32-character id does not collide, so ordinary enqueueing is unaffected; a
+subclass that derives the id from the arguments gets at-most-once
+enqueueing for that window. The Cloud Tasks API documentation also notes
+that a task created with an explicit name has significantly higher latency
+because of the duplicate lookup, and recommends hashed ids, which the
+generated random id is.
+
 ## Configuration Options
 
 ```python
@@ -454,6 +478,14 @@ need it.
 The package logs to the `django_tasks_cloud_tasks` logger: a task that
 completes at `INFO`, a task that fails and a token that fails OIDC
 verification at `ERROR`, and a request the endpoint refuses at `WARNING`.
+
+`enqueue()` logs `Task enqueued` at `INFO` with the task id, task path,
+queue and Cloud Tasks name (see
+[Task names and deduplication](#task-names-and-deduplication)):
+
+```
+Task enqueued: id=3kZ... path=myapp.tasks.send_email queue=default name=projects/my-project/locations/us-central1/queues/default/tasks/3kZ...
+```
 
 A task whose function cannot be imported (the module was renamed, the
 function removed, or the revision that serves the request runs older code

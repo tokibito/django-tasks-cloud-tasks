@@ -145,6 +145,11 @@ class CloudTasksBackend(BaseTaskBackend):
         client = self.client
         parent = client.queue_path(self.project_id, self.location, task.queue_name)
 
+        # Name the task after its task_id, so the Cloud Tasks console, the
+        # X-CloudTasks-TaskName header and the id returned to the caller
+        # all name the same task.
+        task_name = f"{parent}/tasks/{task_id}"
+
         # Build task execution URL
         execute_url = f"{self.task_handler_host.rstrip('/')}{self.task_handler_path}"
 
@@ -162,7 +167,7 @@ class CloudTasksBackend(BaseTaskBackend):
                 "audience": self.oidc_audience,
             }
 
-        task_request = {"http_request": http_request}
+        task_request = {"name": task_name, "http_request": http_request}
 
         # Configure deferred execution
         if task.run_after:
@@ -172,6 +177,14 @@ class CloudTasksBackend(BaseTaskBackend):
 
         # Create task in Cloud Tasks
         client.create_task(parent=parent, task=task_request)
+
+        logger.info(
+            "Task enqueued: id=%s path=%s queue=%s name=%s",
+            task_id,
+            task.module_path,
+            task.queue_name,
+            task_name,
+        )
 
         # Return TaskResult
         task_result = TaskResult(
