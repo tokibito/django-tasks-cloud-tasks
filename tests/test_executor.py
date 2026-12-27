@@ -5,6 +5,8 @@ import logging
 import pytest
 from django.test import override_settings
 
+from django_tasks_cloud_tasks.backends import CloudTasksBackend
+
 
 @pytest.mark.django_db
 class TestExecuteTaskFromPayload:
@@ -192,3 +194,135 @@ class TestTaskThatCannotBeStarted:
         assert "queue=default" in message
         assert "cloud_task=4385939532263547437" in message
         assert "retry_count=2" in message
+
+
+class SubclassedCloudTasksBackend(CloudTasksBackend):
+    """A project's backend subclass; the task signals name it as sender."""
+
+
+SIGNAL_BACKEND_OPTIONS = {
+    "QUEUES": ["default"],
+    "OPTIONS": {
+        "CLOUD_TASKS_PROJECT": "test-project",
+        "CLOUD_TASKS_LOCATION": "us-central1",
+        "TASK_HANDLER_HOST": "https://test.example.com",
+    },
+}
+
+
+@pytest.mark.django_db
+class TestTaskSignals:
+    def execute(self, task, args, payload_backend="default"):
+        from django_tasks_cloud_tasks.executor import execute_task_from_payload
+
+        payload = {
+            "task_id": "signal-task-id",
+            "task_path": task.module_path,
+            "args": args,
+            "kwargs": {},
+            "queue_name": "default",
+            "backend": payload_backend,
+            "priority": 0,
+            "takes_context": False,
+            "enqueued_at": "2024-01-01T00:00:00+00:00",
+        }
+        return execute_task_from_payload(payload, "worker-1")
+
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "tests.test_executor.SubclassedCloudTasksBackend",
+                **SIGNAL_BACKEND_OPTIONS,
+            },
+        }
+    )
+    @pytest.mark.parametrize(
+        "task_name, args, expected_success",
+        [
+            ("add_numbers", [2, 3], True),
+            ("failing_task", [], False),
+        ],
+    )
+    def test_sent_with_the_configured_backend_class(
+        self, task_name, args, expected_success
+    ):
+        from django.tasks.signals import task_finished, task_started
+
+        from tests import tasks
+
+        received = []
+        base_received = []
+
+        def receiver(signal, **kwargs):
+            received.append((signal, kwargs["sender"]))
+
+        def base_receiver(signal, **kwargs):
+            base_received.append((signal, kwargs["sender"]))
+
+        task_started.connect(
+            receiver, sender=SubclassedCloudTasksBackend, dispatch_uid="subclass"
+        )
+        task_finished.connect(
+            receiver, sender=SubclassedCloudTasksBackend, dispatch_uid="subclass"
+        )
+        task_started.connect(
+            base_receiver, sender=CloudTasksBackend, dispatch_uid="base-sender"
+        )
+        task_finished.connect(
+            base_receiver, sender=CloudTasksBackend, dispatch_uid="base-sender"
+        )
+        try:
+            _, success = self.execute(getattr(tasks, task_name), args)
+        finally:
+            task_started.disconnect(dispatch_uid="subclass")
+            task_finished.disconnect(dispatch_uid="subclass")
+            task_started.disconnect(dispatch_uid="base-sender")
+            task_finished.disconnect(dispatch_uid="base-sender")
+
+        assert success is expected_success
+        assert received == [
+            (task_started, SubclassedCloudTasksBackend),
+            (task_finished, SubclassedCloudTasksBackend),
+        ]
+        assert base_received == []
+
+    @override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "django_tasks_cloud_tasks.CloudTasksBackend",
+                **SIGNAL_BACKEND_OPTIONS,
+            },
+        }
+    )
+    @pytest.mark.parametrize("payload_backend", ["default", "removed"])
+    def test_fall_back_to_cloud_tasks_backend_when_the_alias_is_gone(
+        self, payload_backend
+    ):
+        from django.tasks.signals import task_finished, task_started
+
+        from tests.tasks import add_numbers
+
+        received = []
+
+        def receiver(signal, **kwargs):
+            received.append((signal, kwargs["sender"]))
+
+        task_started.connect(
+            receiver, sender=CloudTasksBackend, dispatch_uid="fallback-sender"
+        )
+        task_finished.connect(
+            receiver, sender=CloudTasksBackend, dispatch_uid="fallback-sender"
+        )
+        try:
+            _, success = self.execute(
+                add_numbers, [2, 3], payload_backend=payload_backend
+            )
+        finally:
+            task_started.disconnect(dispatch_uid="fallback-sender")
+            task_finished.disconnect(dispatch_uid="fallback-sender")
+
+        assert success is True
+        assert received == [
+            (task_started, CloudTasksBackend),
+            (task_finished, CloudTasksBackend),
+        ]

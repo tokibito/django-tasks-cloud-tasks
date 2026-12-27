@@ -101,6 +101,20 @@ def _json_type(value):
     return "an array"
 
 
+def _signal_sender(backend_alias):
+    """Class to send the task signals with: the backend the payload names."""
+    from django.tasks import task_backends
+    from django.tasks.exceptions import InvalidTaskBackend
+
+    from .backends import CloudTasksBackend
+
+    try:
+        return type(task_backends[backend_alias])
+    except InvalidTaskBackend:
+        # A task can outlive the alias in the settings.
+        return CloudTasksBackend
+
+
 def execute_task_from_payload(payload, worker_id, headers=None):
     """
     Execute task from payload.
@@ -110,7 +124,10 @@ def execute_task_from_payload(payload, worker_id, headers=None):
     the path names something that is not a Task) is reported as FAILED with
     the error, like a task that raised. task_started and task_finished are
     not sent for it, since there is no task to send them with; the ERROR
-    record "Task could not be started" reports it instead.
+    record "Task could not be started" reports it instead. Otherwise the
+    two signals are sent with the class of the backend named in the payload
+    as sender, like task_enqueued, or CloudTasksBackend when that alias is
+    no longer configured.
 
     Args:
         payload: Payload received from Cloud Tasks (dict)
@@ -121,8 +138,6 @@ def execute_task_from_payload(payload, worker_id, headers=None):
         tuple: (TaskResult, success: bool). The result of a task that could
         not be started has ``task`` set to None.
     """
-    from .backends import CloudTasksBackend
-
     task_id = payload["task_id"]
     task_path = payload["task_path"]
     args = payload["args"]
@@ -190,8 +205,10 @@ def execute_task_from_payload(payload, worker_id, headers=None):
         worker_ids=[worker_id],
     )
 
+    sender = _signal_sender(backend_alias)
+
     # Send task_started signal
-    task_started.send(sender=CloudTasksBackend, task_result=task_result)
+    task_started.send(sender=sender, task_result=task_result)
 
     try:
         # Execute task
@@ -214,7 +231,7 @@ def execute_task_from_payload(payload, worker_id, headers=None):
             task_path,
         )
 
-        task_finished.send(sender=CloudTasksBackend, task_result=task_result)
+        task_finished.send(sender=sender, task_result=task_result)
 
         return task_result, True
 
@@ -234,6 +251,6 @@ def execute_task_from_payload(payload, worker_id, headers=None):
             error.exception_class_path,
         )
 
-        task_finished.send(sender=CloudTasksBackend, task_result=task_result)
+        task_finished.send(sender=sender, task_result=task_result)
 
         return task_result, False
