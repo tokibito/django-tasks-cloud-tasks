@@ -28,6 +28,11 @@ PAYLOAD_FIELDS = {
     "backend": (str, "a string"),
 }
 
+# TaskContext.attempt is len(worker_ids). Cloud Tasks reports how often it
+# has already retried the task but not the worker ids of those attempts, so
+# a placeholder fills each earlier slot.
+UNKNOWN_WORKER_ID = "unknown"
+
 
 def validate_payload(payload):
     """
@@ -80,6 +85,28 @@ def cloud_tasks_log_fields(headers):
     )
 
 
+def _retry_count(headers):
+    """
+    Read how often Cloud Tasks has already tried the task.
+
+    Args:
+        headers: The request headers, or None outside a request
+
+    Returns:
+        int: The X-CloudTasks-TaskRetryCount header, or 0 when the request
+        did not come from Cloud Tasks or the value is not a non-negative
+        integer
+    """
+    if headers is None:
+        return 0
+    value = headers.get("X-CloudTasks-TaskRetryCount")
+    try:
+        retry_count = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(retry_count, 0)
+
+
 def _task_error(exc):
     exception_type = type(exc)
     return TaskError(
@@ -115,7 +142,8 @@ def execute_task_from_payload(payload, worker_id, headers=None):
     Args:
         payload: Payload received from Cloud Tasks (dict)
         worker_id: Worker identifier
-        headers: The request headers, for the Cloud Tasks fields in the log
+        headers: The request headers, for the attempt count and the Cloud
+            Tasks fields in the log
 
     Returns:
         tuple: (TaskResult, success: bool). The result of a task that could
@@ -142,6 +170,10 @@ def execute_task_from_payload(payload, worker_id, headers=None):
         enqueued_at = datetime.fromisoformat(enqueued_at_str)
 
     now = timezone.now()
+
+    # TaskContext.attempt is len(worker_ids), so an earlier attempt that
+    # Cloud Tasks retried counts even though its worker id is not sent.
+    worker_ids = [UNKNOWN_WORKER_ID] * _retry_count(headers) + [worker_id]
 
     # Get task function
     try:
@@ -170,7 +202,7 @@ def execute_task_from_payload(payload, worker_id, headers=None):
             kwargs=kwargs,
             backend=backend_alias,
             errors=[error],
-            worker_ids=[worker_id],
+            worker_ids=worker_ids,
         )
         return task_result, False
 
@@ -187,7 +219,7 @@ def execute_task_from_payload(payload, worker_id, headers=None):
         kwargs=kwargs,
         backend=backend_alias,
         errors=[],
-        worker_ids=[worker_id],
+        worker_ids=worker_ids,
     )
 
     # Send task_started signal

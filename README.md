@@ -240,6 +240,11 @@ def task_with_context(context, message):
     return f"Task {task_id} (attempt {attempt}): {message}"
 ```
 
+`context.attempt` is `1` on the first delivery and one more than
+`X-CloudTasks-TaskRetryCount` on each retry. Cloud Tasks does not send the
+worker ids of earlier attempts, so `context.task_result.worker_ids` holds
+`"unknown"` for each of them, followed by the current worker id.
+
 ### Queue-specific tasks
 
 ```python
