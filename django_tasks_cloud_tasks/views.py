@@ -41,6 +41,10 @@ class ExecuteTaskView(View):
         what makes Cloud Tasks send one, against the backend's
         OIDC_AUDIENCE, which is the audience it is sent with.
 
+        Either way the token must have been issued to the backend's
+        OIDC_SERVICE_ACCOUNT_EMAIL. Without one there is no account to
+        compare the token's email with, so every request is refused.
+
         Can be overridden in subclasses.
         """
         from django.conf import settings
@@ -48,13 +52,17 @@ class ExecuteTaskView(View):
 
         from .auth import create_oidc_auth_handler
 
+        backend = task_backends[self.backend_alias]
+        service_account_email = getattr(backend, "oidc_service_account_email", None)
+
         audience = getattr(settings, "CLOUD_TASKS_OIDC_AUDIENCE", None)
         if audience:
-            return create_oidc_auth_handler(audience)
+            return create_oidc_auth_handler(audience, service_account_email)
 
-        backend = task_backends[self.backend_alias]
-        if getattr(backend, "oidc_service_account_email", None):
-            return create_oidc_auth_handler(backend.oidc_audience)
+        if service_account_email:
+            return create_oidc_auth_handler(
+                backend.oidc_audience, service_account_email
+            )
 
         return None
 
