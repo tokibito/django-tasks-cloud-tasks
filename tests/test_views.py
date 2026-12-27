@@ -507,3 +507,156 @@ class TestExecuteTaskViewPayloadValidation:
             "task_id": "view-payload-task",
             "errors": [{"exception": "builtins.ImportError"}],
         }
+
+
+@pytest.mark.django_db
+class TestExecuteTaskViewErrorLogs:
+    CLOUD_TASK_HEADERS = {
+        "HTTP_X_CLOUDTASKS_QUEUENAME": "default",
+        "HTTP_X_CLOUDTASKS_TASKNAME": "4385939532263547437",
+        "HTTP_X_CLOUDTASKS_TASKRETRYCOUNT": "2",
+    }
+
+    def test_invalid_json_logs_cause_and_cloud_task_headers(self, settings, caplog):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        settings.TASKS = cloud_tasks_options()
+        request = RequestFactory().post(
+            "/cloudtasks/execute/",
+            data="{not json",
+            content_type="application/json",
+            **self.CLOUD_TASK_HEADERS,
+        )
+
+        with (
+            patch(
+                "django_tasks_cloud_tasks.detection.detect_default_service_account",
+                return_value=None,
+            ),
+            caplog.at_level(logging.ERROR, logger="django_tasks_cloud_tasks"),
+        ):
+            response = ExecuteTaskView.as_view()(request)
+
+        assert response.status_code == 400
+        [record] = [
+            r for r in caplog.records if r.getMessage().startswith("Invalid JSON:")
+        ]
+        message = record.getMessage()
+        assert record.levelno == logging.ERROR
+        assert "detail=Expecting property name" in message
+        assert "queue=default" in message
+        assert "cloud_task=4385939532263547437" in message
+        assert "retry_count=2" in message
+        assert "%s" in record.msg
+        assert record.args
+
+    def test_authentication_failure_logs_task_and_cloud_task_headers(
+        self, settings, caplog
+    ):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        settings.TASKS = cloud_tasks_options(OIDC_SERVICE_ACCOUNT_EMAIL=SERVICE_ACCOUNT)
+        payload = valid_payload()
+        payload["args"] = ["s3cr3t-argument"]
+        request = RequestFactory().post(
+            "/cloudtasks/execute/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **self.CLOUD_TASK_HEADERS,
+        )
+
+        with caplog.at_level(logging.WARNING, logger="django_tasks_cloud_tasks"):
+            response = ExecuteTaskView.as_view()(request)
+
+        assert response.status_code == 401
+        [record] = [
+            r
+            for r in caplog.records
+            if r.getMessage().startswith("Authentication failed:")
+        ]
+        message = record.getMessage()
+        assert record.levelno == logging.WARNING
+        assert "detail=Missing or invalid Authorization header" in message
+        assert "id=view-payload-task" in message
+        assert "path=tests.tasks.simple_task" in message
+        assert "keys=['args', 'backend'," in message
+        assert "queue=default" in message
+        assert "cloud_task=4385939532263547437" in message
+        assert "retry_count=2" in message
+        assert "s3cr3t-argument" not in message
+        assert "%s" in record.msg
+        assert record.args
+
+    def test_authentication_failure_with_unreadable_body_still_logs(
+        self, settings, caplog
+    ):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        settings.TASKS = cloud_tasks_options(OIDC_SERVICE_ACCOUNT_EMAIL=SERVICE_ACCOUNT)
+        request = RequestFactory().post(
+            "/cloudtasks/execute/",
+            data="not json",
+            content_type="application/json",
+            **self.CLOUD_TASK_HEADERS,
+        )
+
+        with caplog.at_level(logging.WARNING, logger="django_tasks_cloud_tasks"):
+            response = ExecuteTaskView.as_view()(request)
+
+        assert response.status_code == 401
+        [record] = [
+            r
+            for r in caplog.records
+            if r.getMessage().startswith("Authentication failed:")
+        ]
+        message = record.getMessage()
+        assert "detail=Missing or invalid Authorization header" in message
+        assert "id=None path=None keys=None" in message
+        assert "queue=default" in message
+        assert "cloud_task=4385939532263547437" in message
+        assert "retry_count=2" in message
+
+    def test_executor_error_logs_task_and_cloud_task_headers(self, settings, caplog):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        settings.TASKS = cloud_tasks_options()
+        payload = valid_payload()
+        payload["args"] = ["s3cr3t-argument"]
+        request = RequestFactory().post(
+            "/cloudtasks/execute/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **self.CLOUD_TASK_HEADERS,
+        )
+
+        with (
+            patch(
+                "django_tasks_cloud_tasks.detection.detect_default_service_account",
+                return_value=None,
+            ),
+            patch(
+                "django_tasks_cloud_tasks.views.execute_task_from_payload",
+                side_effect=RuntimeError("executor broke"),
+            ),
+            caplog.at_level(logging.ERROR, logger="django_tasks_cloud_tasks"),
+        ):
+            response = ExecuteTaskView.as_view()(request)
+
+        assert response.status_code == 500
+        [record] = [
+            r
+            for r in caplog.records
+            if r.getMessage().startswith("Task execution failed:")
+        ]
+        message = record.getMessage()
+        assert record.levelno == logging.ERROR
+        assert record.exc_info is not None
+        assert "id=view-payload-task" in message
+        assert "path=tests.tasks.simple_task" in message
+        assert "keys=['args', 'backend'," in message
+        assert "queue=default" in message
+        assert "cloud_task=4385939532263547437" in message
+        assert "retry_count=2" in message
+        assert "s3cr3t-argument" not in message
+        assert "%s" in record.msg
+        assert record.args
