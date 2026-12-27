@@ -120,6 +120,18 @@
 - The source distribution carries the whole test suite. It had the test
   modules but not `tests/settings.py` and `tests/tasks.py`, so the tests in
   it could not run.
+- **`task_started` and `task_finished` named `CloudTasksBackend` as sender
+  even for a backend subclass.** `enqueue()` sends `task_enqueued` with
+  `type(self)`, but the executor sent the other two signals with
+  `CloudTasksBackend`, so a receiver connected with `sender=MyBackend` got
+  `task_enqueued` and never `task_started` or `task_finished`. Both now
+  carry the class of the backend named by the payload's `backend` alias, as
+  Django's `ImmediateBackend` does, and `CloudTasksBackend` when that alias
+  is no longer configured, so a task enqueued before a settings change
+  still runs. Receivers connected without a sender, or with
+  `sender=CloudTasksBackend` on a project that does not subclass it, see no
+  change.
+  ([#54](https://github.com/tokibito/django-tasks-cloud-tasks/issues/54))
 
 ### Documentation
 
