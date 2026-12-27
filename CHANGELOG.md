@@ -48,6 +48,18 @@
   subclass or a test can replace the client by overriding the property.
   ([#12](https://github.com/tokibito/django-tasks-cloud-tasks/issues/12))
 
+- **Tasks are created with a Cloud Tasks name derived from their task id.**
+  `enqueue()` called `create_task()` without a `name`, so Cloud Tasks
+  assigned its own id: the console and the `X-CloudTasks-TaskName` header
+  showed a name the application never saw, while the `task_id` in the
+  payload and the returned `TaskResult` was unknown to Cloud Tasks. The
+  task is now created as `projects/.../queues/.../tasks/<task_id>`, so the
+  two agree, and `enqueue()` logs a `Task enqueued` record at `INFO` with
+  the name. Cloud Tasks deduplicates named tasks and answers `ALREADY_EXISTS`
+  while an id is held, which a random 32-character id never hits, and
+  explicit names have higher latency because of the lookup; the README
+  describes both. ([#13](https://github.com/tokibito/django-tasks-cloud-tasks/issues/13))
+
 ### Deprecated
 
 - **`CLOUD_RUN_REGION`.** Cloud Run does not set this environment variable,

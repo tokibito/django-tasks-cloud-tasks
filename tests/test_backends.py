@@ -246,3 +246,65 @@ class TestCloudTasksBackendClient:
             assert backend.client is mock_client_class.return_value
 
         mock_client_class.assert_called_once_with()
+
+
+@pytest.mark.django_db
+class TestCloudTasksTaskName:
+    parent = "projects/test-project/locations/us-central1/queues/default"
+
+    def backend(self, mock_client):
+        from django_tasks_cloud_tasks.backends import CloudTasksBackend
+
+        mock_client.queue_path.return_value = self.parent
+        with patch(
+            "django_tasks_cloud_tasks.detection.detect_default_service_account",
+            return_value=None,
+        ):
+            return CloudTasksBackend(
+                "default",
+                {
+                    "QUEUES": ["default"],
+                    "OPTIONS": {
+                        "CLOUD_TASKS_PROJECT": "test-project",
+                        "CLOUD_TASKS_LOCATION": "us-central1",
+                        "TASK_HANDLER_HOST": "https://test.example.com",
+                    },
+                },
+            )
+
+    @patch("google.cloud.tasks_v2.CloudTasksClient")
+    def test_enqueue_names_the_task_after_its_task_id(self, mock_client_class):
+        import json
+
+        from tests.tasks import add_numbers
+
+        mock_client = mock_client_class.return_value
+        backend = self.backend(mock_client)
+
+        result = backend.enqueue(add_numbers, [1, 2], {})
+
+        _, kwargs = mock_client.create_task.call_args
+        assert kwargs["parent"] == self.parent
+        assert kwargs["task"]["name"] == f"{self.parent}/tasks/{result.id}"
+        payload = json.loads(kwargs["task"]["http_request"]["body"])
+        assert payload["task_id"] == result.id
+        assert kwargs["task"]["name"].rsplit("/", 1)[-1] == payload["task_id"]
+
+    @patch("google.cloud.tasks_v2.CloudTasksClient")
+    def test_enqueue_logs_the_task_name(self, mock_client_class, caplog):
+        import logging
+
+        from tests.tasks import add_numbers
+
+        mock_client = mock_client_class.return_value
+        backend = self.backend(mock_client)
+
+        with caplog.at_level(logging.INFO, logger="django_tasks_cloud_tasks"):
+            result = backend.enqueue(add_numbers, [1, 2], {})
+
+        [record] = caplog.records
+        assert record.levelno == logging.INFO
+        assert record.getMessage() == (
+            f"Task enqueued: id={result.id} path={add_numbers.module_path} "
+            f"queue=default name={self.parent}/tasks/{result.id}"
+        )
