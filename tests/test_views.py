@@ -187,6 +187,9 @@ class TestExecuteTaskView:
                     "CLOUD_TASKS_PROJECT": "test-project",
                     "CLOUD_TASKS_LOCATION": "us-central1",
                     "TASK_HANDLER_HOST": "https://test.example.com",
+                    "OIDC_SERVICE_ACCOUNT_EMAIL": (
+                        "invoker@test-project.iam.gserviceaccount.com"
+                    ),
                 },
             },
         },
@@ -257,8 +260,12 @@ def execute_request(token=None):
     )
 
 
-GOOGLE_CLAIMS = {"iss": "https://accounts.google.com"}
 SERVICE_ACCOUNT = "invoker@test-project.iam.gserviceaccount.com"
+GOOGLE_CLAIMS = {
+    "iss": "https://accounts.google.com",
+    "email": SERVICE_ACCOUNT,
+    "email_verified": True,
+}
 
 
 @pytest.mark.django_db
@@ -350,6 +357,71 @@ class TestExecuteTaskViewAuthentication:
             response = view(execute_request())
 
         assert response.status_code == 401
+
+    @override_settings(
+        TASKS=cloud_tasks_options(OIDC_SERVICE_ACCOUNT_EMAIL=SERVICE_ACCOUNT)
+    )
+    def test_token_issued_to_another_service_account_is_rejected(self, caplog):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        claims = {
+            "iss": "https://accounts.google.com",
+            "email": "other@test-project.iam.gserviceaccount.com",
+            "email_verified": True,
+        }
+        with patch("google.oauth2.id_token.verify_oauth2_token", return_value=claims):
+            with caplog.at_level(logging.WARNING, logger="django_tasks_cloud_tasks"):
+                response = ExecuteTaskView.as_view()(execute_request("token"))
+
+        assert response.status_code == 401
+        assert json.loads(response.content) == {
+            "error": "Unauthorized",
+            "detail": "Token was not issued to the expected service account",
+        }
+        assert any(
+            "other@test-project.iam.gserviceaccount.com" in r.getMessage()
+            for r in caplog.records
+        )
+
+    @override_settings(
+        TASKS=cloud_tasks_options(OIDC_SERVICE_ACCOUNT_EMAIL=SERVICE_ACCOUNT)
+    )
+    def test_token_with_unverified_email_is_rejected(self):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        claims = {
+            "iss": "https://accounts.google.com",
+            "email": SERVICE_ACCOUNT,
+            "email_verified": False,
+        }
+        with patch("google.oauth2.id_token.verify_oauth2_token", return_value=claims):
+            response = ExecuteTaskView.as_view()(execute_request("token"))
+
+        assert response.status_code == 401
+        assert json.loads(response.content)["detail"] == "Token email is not verified"
+
+    @override_settings(
+        TASKS=cloud_tasks_options(),
+        CLOUD_TASKS_OIDC_AUDIENCE="https://test.example.com",
+    )
+    def test_audience_setting_without_service_account_refuses(self):
+        from django_tasks_cloud_tasks.views import ExecuteTaskView
+
+        with (
+            patch(
+                "django_tasks_cloud_tasks.detection.detect_default_service_account",
+                return_value=None,
+            ),
+            patch("google.oauth2.id_token.verify_oauth2_token") as verify,
+        ):
+            response = ExecuteTaskView.as_view()(execute_request("token"))
+
+        assert response.status_code == 401
+        assert (
+            json.loads(response.content)["detail"]
+            == "OIDC service account not configured"
+        )
+        verify.assert_not_called()
 
 
 def valid_payload():

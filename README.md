@@ -374,6 +374,12 @@ options:
 - The token's audience is `OIDC_AUDIENCE`, which defaults to
   `TASK_HANDLER_HOST`. The endpoint checks the same value, so the two cannot
   drift apart.
+- The token must have been issued to that service account: the endpoint
+  requires `email` to equal `OIDC_SERVICE_ACCOUNT_EMAIL` and
+  `email_verified` to be true, and refuses a token issued to any other
+  Google service account with `401 Unauthorized`. A Google-signed token for
+  the same audience can be obtained for any service account, so the
+  audience check alone does not tell Cloud Tasks' requests apart.
 
 **Without a service account, the endpoint is open**: anyone who can reach it
 can run any task with any arguments. That is the case outside Google Cloud,
@@ -400,7 +406,10 @@ urlpatterns = [
 The `CLOUD_TASKS_OIDC_AUDIENCE` Django setting, when set, turns verification
 on with that audience whatever the backend says. It is kept for projects
 that used it before the backend's options were read; new projects do not
-need it.
+need it. The expected service account still comes from the backend's
+`OIDC_SERVICE_ACCOUNT_EMAIL`: when the setting turns verification on and
+the backend has none, there is no account to compare the token with and
+every request is refused until one is set or detected.
 
 ### Setup
 
@@ -454,6 +463,8 @@ need it.
 The package logs to the `django_tasks_cloud_tasks` logger: a task that
 completes at `INFO`, a task that fails and a token that fails OIDC
 verification at `ERROR`, and a request the endpoint refuses at `WARNING`.
+A token issued to another service account is logged at `WARNING` with the
+email it carried.
 
 A task whose function cannot be imported (the module was renamed, the
 function removed, or the revision that serves the request runs older code

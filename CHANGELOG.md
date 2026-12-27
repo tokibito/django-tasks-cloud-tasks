@@ -9,6 +9,25 @@
 
 ### Changed
 
+- **Security: the execute endpoint checks the token's service account.**
+  The token's signature, audience and issuer only proved that Google signed
+  it for the service's URL, which is no secret: a service account in any
+  Google Cloud project can obtain such a token, and it was accepted to run
+  any task with any arguments. The endpoint now also requires
+  `email_verified` to be true and `email` to equal the backend's
+  `OIDC_SERVICE_ACCOUNT_EMAIL`, given or detected, and refuses a token
+  issued to any other account with `401`, as Google's push documentation
+  asks. Requests from Cloud Tasks carry that account and are unaffected.
+  The email a refused token carried is logged at `WARNING`. With
+  `CLOUD_TASKS_OIDC_AUDIENCE` alone and no `OIDC_SERVICE_ACCOUNT_EMAIL` on
+  the backend there is no account to compare against, so the endpoint
+  refuses every request instead of accepting any Google-signed token for
+  that audience. `create_oidc_auth_handler()` takes the expected service
+  account as a second argument and refuses every request without one, and
+  `verify_cloud_tasks_oidc()` accepts `service_account_email` and
+  otherwise uses the `default` backend's `OIDC_SERVICE_ACCOUNT_EMAIL`.
+  ([#48](https://github.com/tokibito/django-tasks-cloud-tasks/issues/48))
+
 - **Security: the execute endpoint verifies the OIDC token whenever the
   backend has a service account.** Before, `POST /cloudtasks/execute/`
   checked a token only when the `CLOUD_TASKS_OIDC_AUDIENCE` Django setting
