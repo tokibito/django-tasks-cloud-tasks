@@ -9,6 +9,16 @@
 
 ### Changed
 
+- **OIDC verification reuses one HTTP session and caches Google's signing
+  certificates.** Each verification created a new request object and
+  downloaded `https://www.googleapis.com/oauth2/v1/certs` over a new
+  connection before the task could start, so every task paid for a
+  certificate fetch and a TLS handshake. The certificates are now fetched
+  once per process through one shared session and kept until the max-age of
+  the response's `Cache-Control` header runs out. A token is verified the
+  same way as before; nothing changes in what is accepted.
+  ([#49](https://github.com/tokibito/django-tasks-cloud-tasks/issues/49))
+
 - **Security: the execute endpoint verifies the OIDC token whenever the
   backend has a service account.** Before, `POST /cloudtasks/execute/`
   checked a token only when the `CLOUD_TASKS_OIDC_AUDIENCE` Django setting

@@ -402,6 +402,12 @@ on with that audience whatever the backend says. It is kept for projects
 that used it before the backend's options were read; new projects do not
 need it.
 
+The first verification in a process downloads Google's token signing
+certificates; the response is kept, together with the HTTP connection that
+fetched it, until the `max-age` of its `Cache-Control` header has passed, so
+later tasks are verified without another request. Each worker process keeps
+its own copy.
+
 ### Setup
 
 1. Create a service account for OIDC:
